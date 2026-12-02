@@ -1,0 +1,975 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Plannie Business – Pub 16 : Spécial Décembre & Fêtes de fin d'année</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:#050a06;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100vh;font-family:'Segoe UI',system-ui,sans-serif;overflow:hidden;gap:16px}
+canvas{border-radius:16px;box-shadow:0 0 60px rgba(76,175,80,.28),0 0 24px rgba(255,193,7,.12);max-width:95vw;max-height:80vh}
+@media(max-width:400px){canvas{border-radius:0}}
+.controls{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+.btn{padding:14px 26px;border:none;border-radius:12px;font-size:15px;font-weight:700;cursor:pointer;font-family:inherit;transition:all .2s;display:flex;align-items:center;gap:8px}
+.btn-play{background:#2E7D32;color:#fff}.btn-play:hover{background:#388E3C;transform:translateY(-1px)}
+.btn-dl{background:#FFC107;color:#111}.btn-dl:hover{background:#FFD54F;transform:translateY(-1px)}
+.btn:disabled{opacity:.4;cursor:not-allowed;transform:none}
+.status{color:rgba(255,255,255,.65);font-size:13px;min-height:18px;text-align:center}
+</style>
+</head>
+<body>
+<canvas id="c" width="360" height="640"></canvas>
+<div class="controls">
+    <button class="btn btn-play" id="btnPlay" onclick="runAd(false)">▶ Lancer la pub</button>
+    <button class="btn btn-dl" id="btnDl" onclick="runAd(true)">📥 Télécharger la vidéo</button>
+</div>
+<div class="status" id="status">Chargement des visuels...</div>
+
+<script>
+// ============================================================
+//  Plannie Business — Pub 16
+//  "Décembre & Fêtes de fin d'année : Commerçants & Clients"
+//  Fonds : img/file_01.png & img/file_02.png sombrées
+// ============================================================
+const W = 360, H = 640, FPS = 30, DURATION = 60000;
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+
+const G900 = '#1B5E20', G800 = '#2E7D32', G500 = '#4CAF50', G400 = '#66BB6A', G300 = '#81C784', G200 = '#A5D6A7';
+const GOLD = '#FFC107', GOLD_SOFT = '#FFE082', RED_FEST = '#E53935', ORANGE = '#FF7043', WA_GREEN = '#25D366';
+const DARK_BG = '#07130A';
+const SITE = 'plannie.onrender.com';
+const APP_SITE = 'plannie-business.onrender.com';
+const PHONE = '+243 979 508 196';
+
+// ── Images ──
+const imgFiles = {
+    bg1: 'img/file_01.png',
+    bg2: 'img/file_02.png',
+    logo: 'img/plannie_logo_1792797585289.jpg',
+    food: 'exp/Riz+Sauce+Viande_4000_chez_Bondo_Food.jpg',
+    waffle: 'exp/gauffres_3pcs_a_1000_chez_colodouce.jpg',
+    perfume: 'exp/Parfum mixte de chez Amy business a 20000 FC.jpeg',
+    bag: 'exp/Sac a main dame de Chez Monique.jpg',
+    dress: 'exp/Robe de Mad Business.jpeg',
+    jacket: 'exp/veste_95_dollards_chez_tshoku_business.jpg'
+};
+const imgs = {};
+let imgsLoaded = 0;
+let isRunning = false;
+const imgsTotal = Object.keys(imgFiles).length;
+
+for (const [k, src] of Object.entries(imgFiles)) {
+    imgs[k] = new Image();
+    const done = () => {
+        imgsLoaded++;
+        if (imgsLoaded >= imgsTotal && !isRunning) {
+            document.getElementById('status').textContent = 'Prêt ! Cliquez sur ▶ Lancer la pub ou 📥 Télécharger.';
+            renderFrame(2800);
+        }
+    };
+    imgs[k].onload = done;
+    imgs[k].onerror = done;
+    imgs[k].src = src;
+}
+
+// ── Festive golden particles ──
+const sparkles = Array.from({ length: 28 }, (_, i) => ({
+    x: (i * 47 + 19) % W,
+    y: (i * 83 + 11) % H,
+    r: 1.2 + (i % 4) * 0.65,
+    speed: 14 + (i % 5) * 6,
+    drift: (i % 2 === 0 ? 1 : -1) * (4 + (i % 3) * 3),
+    phase: i * 0.7
+}));
+
+function drawSparkles(globalMs, alphaScale = 1) {
+    const sec = globalMs / 1000;
+    for (const sp of sparkles) {
+        const y = (sp.y + sec * sp.speed) % (H + 20) - 10;
+        const x = (sp.x + Math.sin(sec * 1.4 + sp.phase) * sp.drift + W) % W;
+        const twinkle = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(sec * 3.2 + sp.phase));
+        ctx.save();
+        ctx.globalAlpha = twinkle * 0.55 * alphaScale;
+        ctx.fillStyle = sp.r > 2.2 ? GOLD : '#FFF8E1';
+        ctx.beginPath();
+        ctx.arc(x, y, sp.r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+    }
+}
+
+// ── Audio Synthesis ──
+let audioCtx = null, masterGain = null, audioDest = null;
+
+function initAudio(rec) {
+    if (audioCtx && audioCtx.state !== 'closed') {
+        try { audioCtx.close(); } catch (_) {}
+    }
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    masterGain = audioCtx.createGain();
+    masterGain.gain.value = 0.65;
+    masterGain.connect(audioCtx.destination);
+    if (rec) {
+        audioDest = audioCtx.createMediaStreamDestination();
+        masterGain.connect(audioDest);
+    } else {
+        audioDest = null;
+    }
+}
+
+function playNote(freq, startSec, dur, type = 'sine', vol = 0.14) {
+    if (!audioCtx || audioCtx.state === 'closed') return;
+    const t0 = audioCtx.currentTime + startSec;
+    const o = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(freq, t0);
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.linearRampToValueAtTime(vol, t0 + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0008, t0 + dur);
+    o.connect(g);
+    g.connect(masterGain);
+    o.start(t0);
+    o.stop(t0 + dur + 0.02);
+}
+
+function scheduleAudioTrack() {
+    // Festive gentle marimba/bell progression throughout the 60s
+    const chordProg = [
+        [261.63, 329.63, 392.00, 523.25], // C major
+        [220.00, 261.63, 329.63, 440.00], // Am
+        [174.61, 220.00, 261.63, 349.23], // F major
+        [196.00, 246.94, 293.66, 392.00]  // G major
+    ];
+    for (let bar = 0; bar < 29; bar++) {
+        const baseT = bar * 2.0;
+        const chord = chordProg[bar % chordProg.length];
+        playNote(chord[0] * 0.5, baseT, 1.7, 'triangle', 0.055);
+        chord.forEach((f, idx) => {
+            playNote(f, baseT + idx * 0.42, 0.55, 'sine', 0.05);
+        });
+    }
+
+    // Scene transition chimes & accent SFX
+    const chimes = [0.2, 7.6, 16.6, 25.1, 34.6, 44.1, 51.6];
+    chimes.forEach(t => {
+        playNote(523.25, t, 0.35, 'sine', 0.14);
+        playNote(659.25, t + 0.09, 0.35, 'sine', 0.14);
+        playNote(783.99, t + 0.18, 0.5, 'sine', 0.16);
+    });
+
+    // Card pop accents
+    const pops = [9.0, 11.0, 13.0, 18.2, 20.0, 22.0, 27.5, 29.5, 31.5, 37.0, 39.5, 45.8, 48.0];
+    pops.forEach(t => {
+        playNote(880, t, 0.09, 'sine', 0.10);
+        playNote(1174.66, t + 0.05, 0.12, 'sine', 0.09);
+    });
+
+    // Final celebratory sparkle chord at CTA
+    [523.25, 659.25, 783.99, 1046.50, 1318.51].forEach((f, i) => {
+        playNote(f, 52.8 + i * 0.08, 0.9, 'sine', 0.13);
+    });
+}
+
+// ── Helpers ──
+function easeOut(t) { return 1 - Math.pow(1 - t, 3); }
+function easeInOut(t) { return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; }
+function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+function lerp(a, b, t) { return a + (b - a) * clamp(t, 0, 1); }
+function fadeUp(t, delay, dur = 650) {
+    const p = clamp((t - delay) / dur, 0, 1);
+    const e = easeOut(p);
+    return { y: lerp(28, 0, e), a: e, p };
+}
+
+function coverImg(img, x, y, w, h) {
+    if (!img || !img.complete || !img.naturalWidth) return;
+    const ar = img.naturalWidth / img.naturalHeight, cr = w / h;
+    let sw, sh;
+    if (ar > cr) { sh = h; sw = sh * ar; } else { sw = w; sh = sw / ar; }
+    ctx.drawImage(img, x + (w - sw) / 2, y + (h - sh) / 2, sw, sh);
+}
+
+function rr(x, y, w, h, r, fill, stroke, lw) {
+    const rad = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + rad, y);
+    ctx.lineTo(x + w - rad, y); ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+    ctx.lineTo(x + w, y + h - rad); ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+    ctx.lineTo(x + rad, y + h); ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+    ctx.lineTo(x, y + rad); ctx.quadraticCurveTo(x, y, x + rad, y);
+    ctx.closePath();
+    if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+    if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw || 1.5; ctx.stroke(); }
+}
+
+function wrapCenter(text, cx, y, maxW, lh) {
+    const words = text.split(' ');
+    const lines = [];
+    let line = '';
+    for (const w of words) {
+        const test = line ? line + ' ' + w : w;
+        if (ctx.measureText(test).width > maxW && line) {
+            lines.push(line);
+            line = w;
+        } else {
+            line = test;
+        }
+    }
+    if (line) lines.push(line);
+    lines.forEach((l, i) => ctx.fillText(l, cx, y + i * lh));
+    return y + lines.length * lh;
+}
+
+function wrapLeft(text, x, y, maxW, lh) {
+    const words = text.split(' ');
+    let line = '';
+    for (const w of words) {
+        const test = line ? line + ' ' + w : w;
+        if (ctx.measureText(test).width > maxW && line) {
+            ctx.fillText(line, x, y);
+            y += lh;
+            line = w;
+        } else {
+            line = test;
+        }
+    }
+    if (line) ctx.fillText(line, x, y);
+    return y + lh;
+}
+
+// Darkened photo background with subtle zoom & festive green-night shading
+function drawDarkBg(img, globalMs, t, sceneDur, darkness = 0.78) {
+    ctx.fillStyle = DARK_BG;
+    ctx.fillRect(0, 0, W, H);
+    const z = 1 + easeInOut(clamp(t / sceneDur, 0, 1)) * 0.06;
+    ctx.save();
+    ctx.translate(W / 2, H / 2);
+    ctx.scale(z, z);
+    ctx.translate(-W / 2, -H / 2);
+    coverImg(img, 0, 0, W, H);
+    ctx.restore();
+
+    // Rich dark emerald-black overlay so photo stays atmospheric & darkened
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, `rgba(6, 18, 10, ${clamp(darkness - 0.06, 0.55, 0.92)})`);
+    g.addColorStop(0.5, `rgba(8, 22, 13, ${clamp(darkness + 0.02, 0.65, 0.94)})`);
+    g.addColorStop(1, `rgba(4, 12, 7, ${clamp(darkness + 0.12, 0.75, 0.96)})`);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+
+    drawSparkles(globalMs, 0.9);
+}
+
+function drawLogoCircle(cx, cy, r) {
+    if (imgs.logo && imgs.logo.complete && imgs.logo.naturalWidth) {
+        ctx.save();
+        ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.clip();
+        ctx.drawImage(imgs.logo, cx - r, cy - r, r * 2, r * 2);
+        ctx.restore();
+        ctx.beginPath(); ctx.arc(cx, cy, r + 1, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(255,255,255,0.4)'; ctx.lineWidth = 1.5; ctx.stroke();
+    } else {
+        ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.fillStyle = G800; ctx.fill();
+        ctx.fillStyle = '#fff'; ctx.font = `900 ${Math.round(r)}px "Segoe UI",sans-serif`;
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText('P', cx, cy + 1);
+    }
+}
+
+function drawHeader(badgeText = '🎄 DÉCEMBRE 2026') {
+    ctx.fillStyle = 'rgba(13, 36, 19, 0.85)';
+    ctx.fillRect(0, 0, W, 52);
+    ctx.fillStyle = 'rgba(255, 193, 7, 0.45)';
+    ctx.fillRect(0, 51, W, 1.5);
+
+    drawLogoCircle(26, 26, 15);
+    ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#fff'; ctx.font = '800 15px "Segoe UI",sans-serif';
+    ctx.fillText('Plannie', 48, 20);
+    ctx.fillStyle = GOLD; ctx.font = '800 13px "Segoe UI",sans-serif';
+    ctx.fillText('Business', 48, 36);
+
+    // Right festive pill
+    rr(W - 160, 14, 148, 24, 12, 'rgba(255, 193, 7, 0.16)', 'rgba(255, 193, 7, 0.5)', 1);
+    ctx.fillStyle = GOLD_SOFT; ctx.font = '700 10px "Segoe UI",sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(badgeText, W - 86, 26);
+}
+
+function drawSceneFooter(progress) {
+    ctx.fillStyle = 'rgba(255,255,255,0.45)';
+    ctx.font = '500 11px "Segoe UI",sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(SITE + '  •  Lubumbashi', W / 2, H - 18);
+
+    // Subtle progress bar at very bottom
+    ctx.fillStyle = 'rgba(255,255,255,0.12)';
+    ctx.fillRect(0, H - 4, W, 4);
+    ctx.fillStyle = GOLD;
+    ctx.fillRect(0, H - 4, W * clamp(progress, 0, 1), 4);
+}
+
+// ============================================================
+//  SCENES (60 seconds total)
+// ============================================================
+const scenes = [];
+function S(start, end, draw) { scenes.push({ start, end, draw }); }
+
+// ── SCENE 1 (0 – 7.5s): Décembre & Fêtes de fin d'année ──
+S(0, 7500, function(t, gMs) {
+    drawDarkBg(imgs.bg1, gMs, t, 7500, 0.72);
+    drawHeader('✨ FÊTES DE FIN D’ANNÉE');
+
+    // Center calendar / season badge
+    const f1 = fadeUp(t, 250, 700);
+    if (f1.a > 0) {
+        ctx.save(); ctx.globalAlpha = f1.a;
+        const y = 95 + f1.y;
+        rr(W / 2 - 96, y, 192, 34, 17, 'rgba(229, 57, 53, 0.25)', 'rgba(255, 193, 7, 0.7)', 1.5);
+        ctx.fillStyle = GOLD; ctx.font = '800 13px "Segoe UI",sans-serif';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText('🎄 SAISON DES FÊTES', W / 2, y + 17);
+        ctx.restore();
+    }
+
+    // Main title
+    const f2 = fadeUp(t, 850, 750);
+    if (f2.a > 0) {
+        ctx.save(); ctx.globalAlpha = f2.a;
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#fff'; ctx.font = '700 22px "Segoe UI",sans-serif';
+        ctx.fillText('Nous sommes en', W / 2, 168 + f2.y);
+
+        // Glowing DÉCEMBRE
+        ctx.shadowColor = 'rgba(255, 193, 7, 0.55)'; ctx.shadowBlur = 18;
+        ctx.fillStyle = GOLD; ctx.font = '900 42px "Segoe UI",sans-serif';
+        ctx.fillText('DÉCEMBRE !', W / 2, 214 + f2.y);
+        ctx.shadowBlur = 0;
+        ctx.restore();
+    }
+
+    // Subtitle card
+    const f3 = fadeUp(t, 1900, 750);
+    if (f3.a > 0) {
+        ctx.save(); ctx.globalAlpha = f3.a;
+        const cy = 272 + f3.y;
+        rr(24, cy, W - 48, 128, 18, 'rgba(12, 34, 18, 0.88)', 'rgba(129, 199, 132, 0.4)', 1.5);
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.font = '28px "Segoe UI Emoji","Segoe UI",sans-serif';
+        ctx.fillText('🎁 🍽️ 👗', W / 2, cy + 32);
+        ctx.fillStyle = '#fff'; ctx.font = '700 16px "Segoe UI",sans-serif';
+        wrapCenter('La période où les achats explosent est lancée !', W / 2, cy + 68, W - 82, 22);
+        ctx.restore();
+    }
+
+    // Bottom dual promise badges
+    const f4 = fadeUp(t, 3400, 750);
+    if (f4.a > 0) {
+        ctx.save(); ctx.globalAlpha = f4.a;
+        const by = 432 + f4.y;
+        rr(24, by, (W - 58) / 2, 92, 14, 'rgba(255, 193, 7, 0.14)', 'rgba(255, 193, 7, 0.55)', 1.5);
+        rr(24 + (W - 58) / 2 + 10, by, (W - 58) / 2, 92, 14, 'rgba(76, 175, 80, 0.16)', 'rgba(129, 199, 132, 0.55)', 1.5);
+
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        const c1x = 24 + (W - 58) / 4;
+        const c2x = 24 + (W - 58) * 0.75 + 10;
+
+        ctx.font = '24px "Segoe UI Emoji",sans-serif';
+        ctx.fillText('🏪', c1x, by + 26);
+        ctx.fillStyle = GOLD; ctx.font = '800 13px "Segoe UI",sans-serif';
+        ctx.fillText('Commerçants', c1x, by + 52);
+        ctx.fillStyle = '#E8F5E9'; ctx.font = '500 11px "Segoe UI",sans-serif';
+        ctx.fillText('Vendez plus !', c1x, by + 72);
+
+        ctx.font = '24px "Segoe UI Emoji",sans-serif';
+        ctx.fillText('🛒', c2x, by + 26);
+        ctx.fillStyle = G300; ctx.font = '800 13px "Segoe UI",sans-serif';
+        ctx.fillText('Clients', c2x, by + 52);
+        ctx.fillStyle = '#E8F5E9'; ctx.font = '500 11px "Segoe UI",sans-serif';
+        ctx.fillText('Meilleurs prix !', c2x, by + 72);
+        ctx.restore();
+    }
+
+    drawSceneFooter(gMs / DURATION);
+});
+
+// ── SCENE 2 (7.5 – 16.5s): Plus de personnes cherchent où acheter ──
+S(7500, 16500, function(t, gMs) {
+    drawDarkBg(imgs.bg1, gMs, t, 9000, 0.79);
+    drawHeader('🔥 FORTE DEMANDE');
+
+    const fh = fadeUp(t, 200, 650);
+    if (fh.a > 0) {
+        ctx.save(); ctx.globalAlpha = fh.a;
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillStyle = G300; ctx.font = '700 13px "Segoe UI",sans-serif';
+        ctx.fillText('EN CES TEMPS DE FÊTES', W / 2, 82 + fh.y);
+        ctx.fillStyle = '#fff'; ctx.font = '900 20px "Segoe UI",sans-serif';
+        wrapCenter('Des milliers d’acheteurs cherchent partout :', W / 2, 110 + fh.y, W - 44, 24);
+        ctx.restore();
+    }
+
+    const cats = [
+        {
+            delay: 1100, img: imgs.food, col: ORANGE,
+            icon: '🍽️', title: 'Nourriture & Boissons',
+            sub: 'Repas de fête, gâteaux, traiteurs...'
+        },
+        {
+            delay: 2600, img: imgs.perfume, col: GOLD,
+            icon: '🎁', title: 'Cadeaux & Parfums',
+            sub: 'Sacs, coffrets, surprises de Noël...'
+        },
+        {
+            delay: 4100, img: imgs.dress, col: G400,
+            icon: '👗', title: 'Vêtements & Mode',
+            sub: 'Tenues de fête, vestes, chaussures...'
+        }
+    ];
+
+    cats.forEach((c, idx) => {
+        const ft = fadeUp(t, c.delay, 700);
+        if (ft.a <= 0) return;
+        ctx.save(); ctx.globalAlpha = ft.a;
+        const y = 166 + idx * 118 + ft.y;
+
+        rr(20, y, W - 40, 102, 16, 'rgba(13, 35, 19, 0.90)', c.col + '88', 1.5);
+        rr(20, y + 14, 5, 74, 3, c.col);
+
+        // Thumbnail
+        ctx.save();
+        rr(34, y + 13, 76, 76, 12, null);
+        ctx.clip();
+        coverImg(c.img, 34, y + 13, 76, 76);
+        ctx.restore();
+        rr(34, y + 13, 76, 76, 12, null, 'rgba(255,255,255,0.2)', 1);
+
+        // Text
+        ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+        ctx.fillStyle = c.col; ctx.font = '800 14.5px "Segoe UI",sans-serif';
+        ctx.fillText(c.icon + ' ' + c.title, 122, y + 34);
+        ctx.fillStyle = 'rgba(235, 245, 238, 0.88)'; ctx.font = '400 12.5px "Segoe UI",sans-serif';
+        wrapLeft(c.sub, 122, y + 58, W - 154, 17);
+        ctx.restore();
+    });
+
+    // Bottom punch
+    const fb = fadeUp(t, 6000, 700);
+    if (fb.a > 0) {
+        ctx.save(); ctx.globalAlpha = fb.a;
+        const py = 528 + fb.y;
+        rr(26, py, W - 52, 46, 23, 'rgba(255, 193, 7, 0.18)', GOLD, 1.5);
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#fff'; ctx.font = '700 13.5px "Segoe UI",sans-serif';
+        ctx.fillText('✨ Et bien d’autres produits chaque jour !', W / 2, py + 23);
+        ctx.restore();
+    }
+
+    drawSceneFooter(gMs / DURATION);
+});
+
+// ── SCENE 3 (16.5 – 25s): Ils comparent continuellement les meilleurs prix ! ──
+S(16500, 25000, function(t, gMs) {
+    drawDarkBg(imgs.bg2, gMs, t, 8500, 0.78);
+    drawHeader('💡 RÉFLEXE ACHETEUR');
+
+    const fh = fadeUp(t, 200, 650);
+    if (fh.a > 0) {
+        ctx.save(); ctx.globalAlpha = fh.a;
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillStyle = GOLD; ctx.font = '800 14px "Segoe UI",sans-serif';
+        ctx.fillText('🔍 AVANT D’ACHETER...', W / 2, 82 + fh.y);
+        ctx.fillStyle = '#fff'; ctx.font = '900 20px "Segoe UI",sans-serif';
+        wrapCenter('Les clients comparent continuellement les prix !', W / 2, 112 + fh.y, W - 40, 25);
+        ctx.restore();
+    }
+
+    // Animated price-comparison cards
+    const offers = [
+        { delay: 1300, img: imgs.waffle, shop: 'Boutique A', item: 'Coffret Fêtes', price: '18 000 FC', best: false },
+        { delay: 2300, img: imgs.bag, shop: 'Vous sur Plannie', item: 'Offre Spéciale', price: '14 500 FC', best: true },
+        { delay: 3300, img: imgs.jacket, shop: 'Boutique C', item: 'Article similaire', price: '22 000 FC', best: false }
+    ];
+
+    offers.forEach((o, i) => {
+        const ft = fadeUp(t, o.delay, 650);
+        if (ft.a <= 0) return;
+        ctx.save(); ctx.globalAlpha = ft.a;
+        const y = 178 + i * 96 + ft.y;
+
+        const isBest = o.best;
+        const pulse = isBest && t > 4400 ? 1 + Math.sin((t - 4400) / 180) * 0.022 : 1;
+        ctx.translate(W / 2, y + 40);
+        ctx.scale(pulse, pulse);
+        ctx.translate(-W / 2, -(y + 40));
+
+        rr(22, y, W - 44, 80, 14,
+            isBest ? 'rgba(27, 94, 32, 0.92)' : 'rgba(15, 28, 19, 0.86)',
+            isBest ? GOLD : 'rgba(255,255,255,0.16)',
+            isBest ? 2.2 : 1
+        );
+
+        // Mini thumb
+        ctx.save();
+        rr(32, y + 12, 56, 56, 10, null);
+        ctx.clip();
+        coverImg(o.img, 32, y + 12, 56, 56);
+        ctx.restore();
+
+        ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+        ctx.fillStyle = isBest ? GOLD : '#CFD8DC';
+        ctx.font = isBest ? '800 12.5px "Segoe UI",sans-serif' : '600 12.5px "Segoe UI",sans-serif';
+        ctx.fillText(o.shop, 98, y + 26);
+
+        ctx.fillStyle = '#fff'; ctx.font = '400 11.5px "Segoe UI",sans-serif';
+        ctx.fillText(o.item, 98, y + 46);
+
+        // Price pill on right
+        rr(W - 122, y + 22, 92, 34, 10, isBest ? GOLD : 'rgba(255,255,255,0.1)');
+        ctx.fillStyle = isBest ? '#111' : '#fff';
+        ctx.font = '900 13px "Segoe UI",sans-serif'; ctx.textAlign = 'center';
+        ctx.fillText(o.price, W - 76, y + 39);
+
+        if (isBest && t > 4000) {
+            rr(W - 134, y - 10, 104, 20, 10, WA_GREEN);
+            ctx.fillStyle = '#fff'; ctx.font = '800 10px "Segoe UI",sans-serif';
+            ctx.fillText('⭐ MEILLEUR PRIX', W - 82, y);
+        }
+        ctx.restore();
+    });
+
+    // Warning / insight for merchants
+    const fw = fadeUp(t, 4800, 750);
+    if (fw.a > 0) {
+        ctx.save(); ctx.globalAlpha = fw.a;
+        const wy = 478 + fw.y;
+        rr(22, wy, W - 44, 96, 16, 'rgba(229, 57, 53, 0.20)', 'rgba(255, 138, 128, 0.6)', 1.5);
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillStyle = GOLD_SOFT; ctx.font = '800 14px "Segoe UI",sans-serif';
+        ctx.fillText('💬 Ne restez pas invisible !', W / 2, wy + 26);
+        ctx.fillStyle = '#fff'; ctx.font = '500 13.5px "Segoe UI",sans-serif';
+        wrapCenter('Si vos prix ne sont pas en ligne, les clients choisissent vos concurrents.', W / 2, wy + 52, W - 72, 19);
+        ctx.restore();
+    }
+
+    drawSceneFooter(gMs / DURATION);
+});
+
+// ── SCENE 4 (25 – 34.5s): Appel aux Commerçants — Publiez vos articles ! ──
+S(25000, 34500, function(t, gMs) {
+    drawDarkBg(imgs.bg2, gMs, t, 9500, 0.75);
+    drawHeader('📢 COMMERÇANTS');
+
+    const fh = fadeUp(t, 200, 650);
+    if (fh.a > 0) {
+        ctx.save(); ctx.globalAlpha = fh.a;
+        rr(W / 2 - 110, 70 + fh.y, 220, 28, 14, GOLD);
+        ctx.fillStyle = '#111'; ctx.font = '900 12px "Segoe UI",sans-serif';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText('🏪 VISITEURS COMMERÇANTS', W / 2, 84 + fh.y);
+
+        ctx.fillStyle = '#fff'; ctx.font = '900 22px "Segoe UI",sans-serif';
+        wrapCenter('Publiez vos articles et boostez vos ventes !', W / 2, 126 + fh.y, W - 36, 27);
+        ctx.restore();
+    }
+
+    const cards = [
+        {
+            delay: 1400, col: G400, icon: '📸',
+            title: 'Publiez GRATUITEMENT',
+            desc: 'Photo, prix et contact WhatsApp directement visibles par toute la ville.'
+        },
+        {
+            delay: 3200, col: GOLD, icon: '🚀',
+            title: 'Maximisez votre visibilité',
+            desc: 'Soyez trouvé au moment exact où les clients cherchent quoi acheter.'
+        },
+        {
+            delay: 5000, col: ORANGE, icon: '👑',
+            title: 'Option Premium Story-time',
+            desc: 'Prolongez votre affichage 1, 2 ou 3 semaines dès 1$ pour toutes les fêtes !'
+        }
+    ];
+
+    cards.forEach((c, i) => {
+        const ft = fadeUp(t, c.delay, 700);
+        if (ft.a <= 0) return;
+        ctx.save(); ctx.globalAlpha = ft.a;
+        const y = 186 + i * 116 + ft.y;
+
+        rr(20, y, W - 40, 100, 16, 'rgba(10, 28, 15, 0.90)', c.col + '99', 1.5);
+        ctx.beginPath(); ctx.arc(58, y + 50, 24, 0, Math.PI * 2);
+        ctx.fillStyle = c.col + '28'; ctx.fill();
+        ctx.strokeStyle = c.col; ctx.lineWidth = 1.5; ctx.stroke();
+
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.font = '24px "Segoe UI Emoji",sans-serif';
+        ctx.fillText(c.icon, 58, y + 52);
+
+        ctx.textAlign = 'left';
+        ctx.fillStyle = c.col; ctx.font = '800 15px "Segoe UI",sans-serif';
+        ctx.fillText(c.title, 94, y + 30);
+        ctx.fillStyle = '#EDF7EE'; ctx.font = '400 12.5px "Segoe UI",sans-serif';
+        wrapLeft(c.desc, 94, y + 52, W - 126, 17);
+        ctx.restore();
+    });
+
+    const fb = fadeUp(t, 6800, 700);
+    if (fb.a > 0) {
+        ctx.save(); ctx.globalAlpha = fb.a;
+        const py = 538 + fb.y;
+        rr(34, py, W - 68, 40, 20, G800, G300, 1.5);
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#fff'; ctx.font = '800 13.5px "Segoe UI",sans-serif';
+        ctx.fillText('⚡ Simple, rapide & efficace !', W / 2, py + 20);
+        ctx.restore();
+    }
+
+    drawSceneFooter(gMs / DURATION);
+});
+
+// ── SCENE 5 (34.5 – 44s): Appel aux Clients — Jetez un coup d'œil de temps en temps ! ──
+S(34500, 44000, function(t, gMs) {
+    drawDarkBg(imgs.bg1, gMs, t, 9500, 0.77);
+    drawHeader('🛍️ CHERS CLIENTS');
+
+    const fh = fadeUp(t, 200, 650);
+    if (fh.a > 0) {
+        ctx.save(); ctx.globalAlpha = fh.a;
+        rr(W / 2 - 96, 70 + fh.y, 192, 28, 14, G500);
+        ctx.fillStyle = '#fff'; ctx.font = '900 12px "Segoe UI",sans-serif';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText('🛒 CLIENTS & VISITEURS', W / 2, 84 + fh.y);
+
+        ctx.fillStyle = '#fff'; ctx.font = '900 21px "Segoe UI",sans-serif';
+        wrapCenter('Ne manquez aucune pépite de décembre !', W / 2, 124 + fh.y, W - 36, 26);
+        ctx.restore();
+    }
+
+    // Live Vitrine feed simulation card
+    const fFeed = fadeUp(t, 1400, 750);
+    if (fFeed.a > 0) {
+        ctx.save(); ctx.globalAlpha = fFeed.a;
+        const fy = 178 + fFeed.y;
+        rr(22, fy, W - 44, 240, 18, 'rgba(10, 26, 15, 0.92)', 'rgba(129, 199, 132, 0.5)', 1.5);
+
+        // Live badge bar
+        rr(36, fy + 14, W - 72, 30, 10, 'rgba(76, 175, 80, 0.18)');
+        ctx.beginPath(); ctx.arc(52, fy + 29, 5, 0, Math.PI * 2);
+        ctx.fillStyle = (Math.floor(t / 450) % 2 === 0) ? WA_GREEN : G300;
+        ctx.fill();
+        ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+        ctx.fillStyle = G200; ctx.font = '700 12px "Segoe UI",sans-serif';
+        ctx.fillText('VITRINE EN DIRECT • Nouveautés du jour', 64, fy + 29);
+
+        // Animated scrolling mini product pills
+        const feedItems = [
+            { img: imgs.food, name: 'Plat Bondo Food', price: '4 000 FC', tag: 'NOUVEAU' },
+            { img: imgs.perfume, name: 'Parfum Amy Business', price: '20 000 FC', tag: 'PROMO' },
+            { img: imgs.dress, name: 'Robe Mad Business', price: '35 $', tag: 'TENDANCE' }
+        ];
+
+        feedItems.forEach((it, idx) => {
+            const delayItem = 2000 + idx * 900;
+            const fi = fadeUp(t, delayItem, 550);
+            if (fi.a <= 0) return;
+            ctx.save(); ctx.globalAlpha = fFeed.a * fi.a;
+            const iy = fy + 56 + idx * 58 + fi.y * 0.4;
+            rr(36, iy, W - 72, 48, 12, 'rgba(255,255,255,0.06)', 'rgba(255,255,255,0.12)', 1);
+
+            ctx.save();
+            rr(42, iy + 6, 36, 36, 8, null); ctx.clip();
+            coverImg(it.img, 42, iy + 6, 36, 36);
+            ctx.restore();
+
+            ctx.fillStyle = '#fff'; ctx.font = '700 12.5px "Segoe UI",sans-serif'; ctx.textAlign = 'left';
+            ctx.fillText(it.name, 86, iy + 17);
+            ctx.fillStyle = GOLD; ctx.font = '800 12px "Segoe UI",sans-serif';
+            ctx.fillText(it.price, 86, iy + 34);
+
+            rr(W - 108, iy + 13, 62, 22, 8, idx === 1 ? RED_FEST : G800);
+            ctx.fillStyle = '#fff'; ctx.font = '800 9.5px "Segoe UI",sans-serif'; ctx.textAlign = 'center';
+            ctx.fillText(it.tag, W - 77, iy + 24);
+            ctx.restore();
+        });
+        ctx.restore();
+    }
+
+    // Core reminder to buyers
+    const fMsg = fadeUp(t, 4700, 750);
+    if (fMsg.a > 0) {
+        ctx.save(); ctx.globalAlpha = fMsg.a;
+        const my = 438 + fMsg.y;
+        rr(22, my, W - 44, 134, 18, 'rgba(255, 193, 7, 0.16)', GOLD, 2);
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.font = '28px "Segoe UI Emoji",sans-serif';
+        ctx.fillText('👀', W / 2, my + 26);
+        ctx.fillStyle = GOLD; ctx.font = '900 16px "Segoe UI",sans-serif';
+        wrapCenter('Jetez un coup d’œil sur Plannie de temps en temps !', W / 2, my + 58, W - 72, 21);
+        ctx.fillStyle = '#fff'; ctx.font = '500 12.5px "Segoe UI",sans-serif';
+        wrapCenter('De nouveaux vendeurs & bons plans arrivent chaque jour.', W / 2, my + 106, W - 72, 17);
+        ctx.restore();
+    }
+
+    drawSceneFooter(gMs / DURATION);
+});
+
+// ── SCENE 6 (44 – 51.5s): Gagnant-Gagnant sur Plannie Business ──
+S(44000, 51500, function(t, gMs) {
+    drawDarkBg(imgs.bg2, gMs, t, 7500, 0.80);
+    drawHeader('🤝 GAGNANT – GAGNANT');
+
+    const fh = fadeUp(t, 200, 650);
+    if (fh.a > 0) {
+        ctx.save(); ctx.globalAlpha = fh.a;
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillStyle = GOLD; ctx.font = '800 14px "Segoe UI",sans-serif';
+        ctx.fillText('POUR DES FÊTES RÉUSSIES', W / 2, 86 + fh.y);
+        ctx.fillStyle = '#fff'; ctx.font = '900 22px "Segoe UI",sans-serif';
+        ctx.fillText('Tout le monde y gagne !', W / 2, 118 + fh.y);
+        ctx.restore();
+    }
+
+    // Merchant block
+    const fm = fadeUp(t, 1200, 700);
+    if (fm.a > 0) {
+        ctx.save(); ctx.globalAlpha = fm.a;
+        const y = 165 + fm.y;
+        rr(24, y, W - 48, 138, 18, 'rgba(20, 42, 24, 0.92)', GOLD, 2);
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillStyle = GOLD; ctx.font = '900 16px "Segoe UI",sans-serif';
+        ctx.fillText('🏪 VOUS ÊTES COMMERÇANT ?', W / 2, y + 30);
+        ctx.fillStyle = '#fff'; ctx.font = '600 14px "Segoe UI",sans-serif';
+        wrapCenter('Publiez vos articles dès aujourd’hui, soyez visible partout et multipliez vos clients !', W / 2, y + 66, W - 82, 21);
+        ctx.restore();
+    }
+
+    // Center connector
+    const fx = fadeUp(t, 2400, 500);
+    if (fx.a > 0) {
+        ctx.save(); ctx.globalAlpha = fx.a;
+        ctx.beginPath(); ctx.arc(W / 2, 326, 22, 0, Math.PI * 2);
+        ctx.fillStyle = GOLD; ctx.fill();
+        ctx.fillStyle = '#111'; ctx.font = '900 18px "Segoe UI",sans-serif';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText('✨', W / 2, 327);
+        ctx.restore();
+    }
+
+    // Client block
+    const fc = fadeUp(t, 3000, 700);
+    if (fc.a > 0) {
+        ctx.save(); ctx.globalAlpha = fc.a;
+        const y = 348 + fc.y;
+        rr(24, y, W - 48, 138, 18, 'rgba(20, 42, 24, 0.92)', G400, 2);
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillStyle = G300; ctx.font = '900 16px "Segoe UI",sans-serif';
+        ctx.fillText('🛒 VOUS ÊTES CLIENT ?', W / 2, y + 30);
+        ctx.fillStyle = '#fff'; ctx.font = '600 14px "Segoe UI",sans-serif';
+        wrapCenter('Passez régulièrement sur Plannie pour comparer, découvrir les promos et acheter malin !', W / 2, y + 66, W - 82, 21);
+        ctx.restore();
+    }
+
+    const fb = fadeUp(t, 4500, 650);
+    if (fb.a > 0) {
+        ctx.save(); ctx.globalAlpha = fb.a;
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillStyle = GOLD_SOFT; ctx.font = '700 14px "Segoe UI",sans-serif';
+        ctx.fillText('📍 La vitrine digitale de Lubumbashi', W / 2, 530 + fb.y);
+        ctx.restore();
+    }
+
+    drawSceneFooter(gMs / DURATION);
+});
+
+// ── SCENE 7 (51.5 – 60s): CTA Final & Contact ──
+S(51500, 60000, function(t, gMs) {
+    drawDarkBg(imgs.bg2, gMs, t, 8500, 0.82);
+
+    // Top logo & brand
+    const f0 = fadeUp(t, 150, 650);
+    if (f0.a > 0) {
+        ctx.save(); ctx.globalAlpha = f0.a;
+        drawLogoCircle(W / 2, 68 + f0.y, 34);
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#fff'; ctx.font = '900 22px "Segoe UI",sans-serif';
+        ctx.fillText('Plannie', W / 2 - 44, 122 + f0.y);
+        ctx.fillStyle = GOLD;
+        ctx.fillText('Business', W / 2 + 44, 122 + f0.y);
+        ctx.restore();
+    }
+
+    // Festive wish + headline
+    const f1 = fadeUp(t, 900, 700);
+    if (f1.a > 0) {
+        ctx.save(); ctx.globalAlpha = f1.a;
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillStyle = G300; ctx.font = '700 14px "Segoe UI",sans-serif';
+        ctx.fillText('🎄 Belles fêtes de fin d’année ! 🎁', W / 2, 166 + f1.y);
+        ctx.fillStyle = '#fff'; ctx.font = '900 21px "Segoe UI",sans-serif';
+        wrapCenter('Publiez maintenant ou explorez la vitrine !', W / 2, 200 + f1.y, W - 44, 27);
+        ctx.restore();
+    }
+
+    // Pulsing CTA button
+    const f2 = fadeUp(t, 2000, 700);
+    if (f2.a > 0) {
+        ctx.save(); ctx.globalAlpha = f2.a;
+        const cy = 276 + f2.y;
+        const pulse = 1 + Math.sin(t / 240) * 0.025;
+        ctx.translate(W / 2, cy + 26);
+        ctx.scale(pulse, pulse);
+        ctx.translate(-W / 2, -(cy + 26));
+
+        ctx.shadowColor = 'rgba(255, 193, 7, 0.45)'; ctx.shadowBlur = 18;
+        rr(28, cy, W - 56, 52, 26, GOLD);
+        ctx.shadowBlur = 0;
+
+        ctx.fillStyle = '#111'; ctx.font = '900 16px "Segoe UI",sans-serif';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText('🌐 ' + SITE, W / 2, cy + 26);
+        ctx.restore();
+    }
+
+    // App Android + WhatsApp contact block
+    const f3 = fadeUp(t, 3200, 750);
+    if (f3.a > 0) {
+        ctx.save(); ctx.globalAlpha = f3.a;
+        const by = 362 + f3.y;
+        rr(24, by, W - 48, 178, 18, 'rgba(13, 38, 20, 0.92)', 'rgba(129, 199, 132, 0.45)', 1.5);
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+
+        ctx.fillStyle = G300; ctx.font = '700 12px "Segoe UI",sans-serif';
+        ctx.fillText('📱 APPLICATION ANDROID', W / 2, by + 26);
+        ctx.fillStyle = '#fff'; ctx.font = '700 14px "Segoe UI",sans-serif';
+        ctx.fillText(APP_SITE, W / 2, by + 48);
+
+        // Divider
+        ctx.fillStyle = 'rgba(255,255,255,0.12)';
+        ctx.fillRect(48, by + 72, W - 96, 1);
+
+        // WhatsApp pill
+        rr(46, by + 88, W - 92, 42, 21, 'rgba(37, 211, 102, 0.16)', WA_GREEN, 1.5);
+        ctx.fillStyle = WA_GREEN; ctx.font = '900 16px "Segoe UI",sans-serif';
+        ctx.fillText('📞 ' + PHONE, W / 2, by + 109);
+
+        ctx.fillStyle = 'rgba(220, 238, 224, 0.75)'; ctx.font = '500 11.5px "Segoe UI",sans-serif';
+        ctx.fillText('WhatsApp • Appel • Infos & Premium', W / 2, by + 150);
+        ctx.restore();
+    }
+
+    // Legal footer
+    ctx.fillStyle = 'rgba(255,255,255,0.5)';
+    ctx.font = '500 10px "Segoe UI",sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('© Plannie Business 2026 – by Havila • Lubumbashi, RD Congo', W / 2, H - 18);
+
+    // Bottom progress bar
+    ctx.fillStyle = GOLD;
+    ctx.fillRect(0, H - 4, W * clamp(gMs / DURATION, 0, 1), 4);
+});
+
+// ============================================================
+//  RENDER ENGINE (state-reset protected)
+// ============================================================
+function renderFrame(timeMs) {
+    for (let r = 0; r < 30; r++) ctx.restore();
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.shadowBlur = 0;
+
+    for (let i = 0; i < scenes.length; i++) {
+        const s = scenes[i];
+        if (timeMs >= s.start && timeMs < s.end) {
+            try { s.draw(timeMs - s.start, timeMs); } catch (e) { console.warn('Scene error:', e); }
+            return;
+        }
+    }
+    if (scenes.length > 0) {
+        const last = scenes[scenes.length - 1];
+        try { last.draw(last.end - last.start - 1, DURATION); } catch (e) { console.warn('Final error:', e); }
+    }
+}
+
+// ============================================================
+//  MAIN LOOP & RECORDING
+// ============================================================
+function runAd(download) {
+    if (isRunning) return;
+    if (imgsLoaded < imgsTotal) {
+        document.getElementById('status').textContent = 'Chargement des images (' + imgsLoaded + '/' + imgsTotal + ')...';
+        setTimeout(() => runAd(download), 400);
+        return;
+    }
+
+    isRunning = true;
+    const btnP = document.getElementById('btnPlay');
+    const btnD = document.getElementById('btnDl');
+    const st = document.getElementById('status');
+    btnP.disabled = true;
+    btnD.disabled = true;
+
+    initAudio(download);
+    scheduleAudioTrack();
+
+    let recorder = null, chunks = [];
+    if (download) {
+        st.textContent = '🎬 Enregistrement en cours (60 sec)... ne quittez pas l’onglet';
+        try {
+            const vs = cv.captureStream(FPS);
+            if (audioDest) audioDest.stream.getAudioTracks().forEach(tr => vs.addTrack(tr));
+            const mt = MediaRecorder.isTypeSupported('video/webm;codecs=vp9,opus')
+                ? 'video/webm;codecs=vp9,opus'
+                : MediaRecorder.isTypeSupported('video/webm;codecs=vp8,opus')
+                    ? 'video/webm;codecs=vp8,opus'
+                    : 'video/webm';
+            recorder = new MediaRecorder(vs, { mimeType: mt, videoBitsPerSecond: 3500000 });
+            recorder.ondataavailable = e => { if (e.data.size > 0) chunks.push(e.data); };
+            recorder.onstop = () => {
+                const blob = new Blob(chunks, { type: 'video/webm' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = 'Plannie_Business_Pub16_Decembre_Fetes.webm';
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                setTimeout(() => URL.revokeObjectURL(url), 5000);
+                st.textContent = '✅ Vidéo téléchargée (Plannie_Business_Pub16_Decembre_Fetes.webm) !';
+            };
+            recorder.start();
+        } catch (err) {
+            st.textContent = '❌ Erreur capture vidéo : ' + err.message + ' (lancez via un serveur local si ouvert en file://)';
+            isRunning = false;
+            btnP.disabled = false;
+            btnD.disabled = false;
+            return;
+        }
+    } else {
+        st.textContent = '▶ Lecture en cours...';
+    }
+
+    let startTime = null;
+    function loop(ts) {
+        if (!startTime) startTime = ts;
+        const elapsed = ts - startTime;
+        renderFrame(Math.min(elapsed, DURATION - 1));
+        if (elapsed < DURATION + 400) {
+            requestAnimationFrame(loop);
+        } else {
+            if (recorder && recorder.state === 'recording') recorder.stop();
+            isRunning = false;
+            btnP.disabled = false;
+            btnD.disabled = false;
+            if (!download) st.textContent = '✅ Lecture terminée !';
+        }
+    }
+    requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>
